@@ -1,13 +1,18 @@
-# PatientRecords - Micro-Frontend Medical Records System
+# PatientRecords — Production-Grade Clinical Reference Architecture
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/sultanj-pro/PatientRecords/blob/main/LICENSE)
+[![Architecture: Micro-Frontend](https://img.shields.io/badge/Architecture-Micro--Frontend-blue.svg)](./docs/MICRO_FRONTEND_ARCHITECTURE.md)
+[![AI: Multi-Agent](https://img.shields.io/badge/AI-Multi--Agent-purple.svg)](./docs/PHASE_8_IMPLEMENTATION_PLAN.md)
+[![DB: Dual-Adapter](https://img.shields.io/badge/DB-PostgreSQL%20%7C%20MongoDB-green.svg)](./docs/DATA_ACCESS_LAYER_PLAN.md)
 
-A modern, scalable healthcare information system built with Angular 17 and Module Federation micro-frontend architecture.
+A battle-tested, full-stack reference architecture demonstrating how to build and scale a complex clinical information system — from micro-frontend team autonomy to production AI multi-agent clinical decision support, all switchable between PostgreSQL and MongoDB with a single environment variable.
 
 ## Table of Contents
 
 - 📋 [Overview](#overview)
   - 🔬 [Module Federation Case Study](#module-federation-case-study)
+  - 🤖 [AI Multi-Agent System](#ai-multi-agent-system)
+  - 🗄️ [Dual-Adapter Data Layer](#dual-adapter-data-layer)
   - 🚀 [Future Vision](#future-vision)
   - ✨ [Key Capabilities](#key-capabilities)
 - 🛠️ [Technology Stack](#technology-stack)
@@ -35,7 +40,7 @@ PatientRecords is a production-grade reference architecture demonstrating **how 
 
 - **Incremental Architecture** — Building systems piece by piece without architectural rewrites
 - **Module Federation Frontends** — Managing multiple teams and technology choices in a unified UI
-- **Future Microservices Backend** — Roadmap for evolving from monolithic backend to specialized microservices as complexity and team count grows
+- **Microservices Backend** — Fully decomposed backend with API Gateway, Auth, Patient, Registry, and 5 clinical domain services, each in its own container
 - **Production Patterns** — Real-world architectural patterns applicable to enterprises of any size
 - **Team Autonomy at Scale** — How independent teams deliver independent modules with independent deploy cadences
 
@@ -99,25 +104,150 @@ See **[ARCHITECTURE_LEADERSHIP.md](./ARCHITECTURE_LEADERSHIP.md)** for strategic
 
 See **[LESSONS_LEARNED.md](./LESSONS_LEARNED.md)** for 20+ years of patterns and anti-patterns from building systems at scale.
 
+---
+
+### AI Multi-Agent System
+
+> **This is where the architecture gets genuinely interesting.**
+
+PatientRecords implements a production-pattern **AI Multi-Agent clinical decision support system** — not a toy demo, but a properly engineered multi-agent pipeline with human-in-the-loop approval, immutable audit trail, real-time event-driven escalation, and a full physician-facing UI.
+
+**The Agent Topology**
+
+```
+POST /api/ai/recommend-stream/:patientId   (SSE — streaming pipeline)
+         │
+         ▼
+  AI Orchestrator (5008)
+  ├── builds full patient context (patient + vitals + labs + meds + visits)
+  ├── streams {type:"phase"} events so UI shows live agent progress
+  ├── fans out in parallel to:
+  │     ├── Medication Agent (5009) — drug interactions, contraindications,
+  │     │                             renal dose flags, duplicate therapy
+  │     └── Labs Agent (5010)      — critical values, stale labs, deterioration
+  │                                  trends, vital-triggered lab gaps
+  ├── persists recommendation as "pending" — requires physician approval
+  ├── streams {type:"rec"} once recommendation is saved
+  └── calls LLM Agent (5013) for narrative summary — streams tokens to UI
+```
+
+**Real-Time Escalation Pipeline**
+
+Domain services write clinical events to a **Redis Stream** (`patientrecord-events`). The Comms Agent runs a persistent **consumer group** that processes every event against 10 clinical escalation rules (troponin, K⁺, glucose, INR, creatinine, hypertensive crisis, bradycardia, fever, and more). Matched rules create in-app notifications with 24-hour deduplication.
+
+```
+labs-service POST /labs
+      │  XADD patientrecord-events
+      ▼
+ Redis Stream
+      │  XREADGROUP (Comms Agent consumer)
+      ▼
+ Escalation Rule Engine
+      │  rule matched → createNotification() → notifications table
+      ▼
+ Notification Bell (WebSocket push) → unread badge → drawable list → acknowledge
+```
+
+**Human-in-the-Loop by Design**
+
+- Every recommendation starts as `pending` — status is **immutable once resolved**
+- Physicians approve or dismiss findings from the Care Intelligence module
+- Every stream event is written to an append-only `ai_audit_log` — idempotent on consumer retry
+- No patient data leaks to console or debug output
+
+**Care Intelligence UI**
+
+- "Get AI Recommendations" button triggers full orchestration pipeline
+- Findings rendered with severity badges (critical / high / medium / low)
+- Approve / Dismiss buttons guarded by `canApprove` (physician + admin roles only)
+- Notification bell in the shell navbar — live unread count, per-item acknowledge
+
+See **[docs/PHASE_8_IMPLEMENTATION_PLAN.md](./docs/PHASE_8_IMPLEMENTATION_PLAN.md)** for the full specification.
+
+---
+
+### Dual-Adapter Data Layer
+
+PatientRecords implements a **Repository Pattern** that makes the underlying database a deployment-time decision rather than a code-time decision.
+
+```
+Route Handler
+     │
+     ▼
+Repository Interface  (abstract contract)
+     │
+     ▼
+Repository Factory    (reads DB_ADAPTER env var)
+     │
+     ├── KnexAdapter   → PostgreSQL  (DB_ADAPTER=knex)
+     └── MongoAdapter  → MongoDB     (DB_ADAPTER=mongo, default)
+```
+
+**Coverage**
+
+| Layer | Knex (PostgreSQL) | Mongo (Mongoose) |
+|---|---|---|
+| 7 domain services | ✅ `KnexPatientRepository`, `KnexVitalsRepository`, … | ✅ `MongoPatientRepository`, … |
+| Registry service | ✅ `KnexRegistryRepository` | ✅ `MongoRegistryRepository` |
+| AI recommendations | ✅ `approvalStore.js` (Knex path) | ✅ `approvalStore.js` (Mongoose path) |
+| Notifications + audit log | ✅ `notificationStore.js` (Knex path) | ✅ `notificationStore.js` (Mongoose path) |
+
+**Switch with one variable — zero code changes:**
+```bash
+# PostgreSQL
+DB_ADAPTER=knex docker compose up -d
+
+# MongoDB
+DB_ADAPTER=mongo docker compose up -d
+```
+
+All adapter nuances are preserved: immutable AI recommendation status, 24h notification deduplication, idempotent audit log (PostgreSQL `23505` unique violation handled identically to MongoDB `E11000`).
+
+See **[docs/DATA_ACCESS_LAYER_PLAN.md](./docs/DATA_ACCESS_LAYER_PLAN.md)** for the full design.
+
+### Current State (Implemented)
+
+- **Microservices Backend** — API Gateway (5000) + Auth (5001) + Patient (5002) + Vitals/Labs/Medications/Visits/Care-Team domain services (5003–5007) + Clinical Notes (5012) + Registry (5100), all in separate containers
+- **AI Multi-Agent System** — AI Orchestrator (5008) fans out to Medication Agent (5009), Labs Agent (5010), Comms Agent (5011), and LLM Agent (5013); full SSE streaming pipeline (phase banners → recommendation → LLM tokens → done); rule-based findings augmented by Ollama LLM narrative; physician approval workflow with immutable audit trail
+- **Redis Streams Event Bus** — Domain services publish clinical events; Comms Agent consumer group processes them in real time for escalation detection and notification creation
+- **Dual-Adapter Data Layer** — Repository pattern with full PostgreSQL (Knex) and MongoDB (Mongoose) support; switch with `DB_ADAPTER=knex|mongo`; zero code changes required
+- **AI Clinical Intelligence UI** — Care Intelligence module with streaming analysis (SSE phase banners + live LLM tokens), finding severity badges, physician approve/dismiss workflow, real-time WebSocket notification bell, acknowledgeable notification drawer, and critical findings surfaced directly in the header bell with deep-link navigation to the associated recommendation
+- **Admin Dashboard** — Runtime module management: enable/disable modules, edit per-module role permissions, view service health grid
+- **Patient Registration** — Single-step new patient creation via the Edit Demographics form; `+ New Patient` (admin/physician only) navigates to `/demographics/new`; on cancel returns to previous patient URL; on save creates the patient record and navigates directly to their demographics page
+- **Soft-Delete for Clinical Data** — Labs, visits, care-team members, clinical notes, and medications are soft-deleted (`deletedAt` timestamp) rather than hard-removed; records are preserved in the data store across both PostgreSQL and MongoDB adapters
+- **Backend Service Tests** — Jest test suites for all 12 microservices covering happy path, auth enforcement, and error branches (auth, patient, vitals, labs, medications, visits, care-team, registry, clinical-notes, ai-orchestrator, medication-agent, labs-agent, comms-agent)
+- **Phase 8.8 Hardening** — WebSocket push notifications, prompt injection sanitization, append-only audit log (write concern majority), AI services network-isolated, load-tested at 20 concurrent requests, structured latency metrics
+
 ### Future Vision
 
 This foundation will evolve into:
-- **Distributed Microservices Backend** — Multiple specialized services (Patient Service, Procedures Service, Analytics Service, etc.) replacing monolithic architecture
-- **Agentic AI Integration** — Autonomous agents for clinical decision support, schedule optimization, and real-time alerts
+- **Patient Registration Extensions** — Photo capture, document upload, and insurance card scanning on the new patient intake form
+- **Admin Restore for Soft-Deleted Records** — API endpoints allowing administrators to view and restore soft-deleted labs, visits, and other clinical records; audit log showing delete and restore history per record
+- **Frontend Component Tests** — Jasmine/Jest specs for shell and MFE components covering navigation, event emission, and role-guard behaviour
+- **Shared Auth Middleware** — Extract `authMiddleware` and `requireRole` into a shared package (`backend/shared/middleware/auth.js`) so each service imports one canonical implementation
 - **Edge Computing** — Offline-capable modules with local-first architecture and cloud sync
 - **Advanced Module Orchestration** — Dynamic module loading based on user roles, device capabilities, and network conditions
+- **Cloud LLM** — Swap Ollama for Azure OpenAI or Anthropic once PHI regulatory pathway is confirmed; only the `llm-agent` inference layer changes
+- **Production SMS / Email** — Activate Twilio and SendGrid integrations by supplying credentials via env vars (stubs already wired)
 
 ### Key Capabilities
 - **Multi-framework micro-frontends** — 6 Angular modules + 1 React module via Module Federation
-- **Multi-module clinical system** with demographics, vitals, medications, visits, labs, care team, and procedures
+- **Multi-module clinical system** with demographics, vitals, medications, visits, labs, care team, procedures, and clinical notes
+- **Single-step patient registration** — `+ New Patient` button (admin/physician only) navigates to `/dashboard/demographics/new`; the existing Edit Demographics form handles the full creation workflow; cancel returns the user to their previous location without losing context
+- **AI Multi-Agent clinical decision support** — Orchestrator fans out to 4 specialized agents; full SSE streaming with live phase banners and token-by-token LLM narrative; findings displayed in Care Intelligence module with physician approval workflow
+- **Critical findings bell** — pending critical-severity AI findings surfaced in the header bell alongside comms notifications; live count refresh on analysis, reset, approve, or dismiss; deep-link navigates directly to the relevant recommendation card
+- **Real-time escalation notifications** — Redis Streams consumer evaluates 10 clinical escalation rules; real-time WebSocket push notification bell with unread badge and per-item acknowledge workflow
+- **Dual-adapter data layer** — PostgreSQL via Knex or MongoDB via Mongoose; one env var, zero code changes; all stores (domain + AI) honour `DB_ADAPTER`
+- **Microservices backend** — API Gateway routing to 15+ independent domain services and AI agents
+- **Admin Dashboard** — Runtime module management with enable/disable toggles and per-module role editor
 - **Shareable patient URLs** with deep-linkable module views (`/dashboard/:module/:patientId`)
 - **Real-time patient context sync** across all modules using Observable pattern
 - **Real-time session management** with automatic token refresh
-- **Role-based access control** (RBAC) for clinical workflows
+- **Role-based access control** (RBAC) for clinical workflows — roles: `admin`, `physician`, `nurse`
 - **Framework-agnostic module loading** — load Angular or React modules dynamically
 - **Responsive web design** for desktop and tablet use
-- **Containerized deployment** using Docker and Docker Compose
-- **Comprehensive API** with OpenAPI/Swagger documentation
+- **Containerized deployment** using Docker and Docker Compose (~31 containers)
+- **Comprehensive API** with OpenAPI/Swagger documentation and structured JSON logging
 
 [⬆️ Back to Top](#table-of-contents)
 
@@ -132,12 +262,30 @@ This foundation will evolve into:
 - **Karma & Jasmine** — Unit testing framework
 - **Nginx** — Reverse proxy and HTTP server for production deployments
 
-### Backend
-- **Node.js 18+** — JavaScript runtime environment
-- **Express.js** — Lightweight web application framework
-- **MongoDB with Mongoose** — NoSQL database and ODM
-- **JWT (jsonwebtoken)** — Token-based authentication and authorization
-- **Swagger/OpenAPI** — API documentation and validation
+### Backend (Microservices)
+- **API Gateway** (port 5000) — Single entry point, request routing, JWT validation
+- **Auth Service** (port 5001) — Login, token refresh/logout, role derivation
+- **Patient Service** (port 5002) — Patient CRUD and search
+- **Vitals Service** (port 5003) — Vital signs with structured logging
+- **Labs Service** (port 5004) — Lab results
+- **Medications Service** (port 5005) — Medication management
+- **Visits Service** (port 5006) — Clinical encounter records
+- **Care Team Service** (port 5007) — Team member management
+- **Clinical Notes Service** (port 5012) — Free-text clinical notes CRUD
+- **Registry Service** (port 5100) — Plugin registry: module metadata, enable/disable, role management
+- **AI Orchestrator** (port 5008) — Multi-agent fan-out: context builder + agent dispatcher + approval store
+- **Medication Agent** (port 5009) — Drug interactions, contraindications, renal dose flags, duplicate therapy
+- **Labs Agent** (port 5010) — Critical values, stale labs, deterioration trends, vital-triggered gaps
+- **Comms Agent** (port 5011) — Redis Streams consumer + escalation rule engine + notification store
+- **LLM Agent** (port 5013) — Narrative summary generation (Ollama / Azure OpenAI)
+- **Node.js 18+ / Express.js** — Runtime and framework for all services
+- **PostgreSQL 16** — Relational data store; active when `DB_ADAPTER=knex`; schema in `backend/shared/db/migrations/`
+- **MongoDB 7** — Document data store; active when `DB_ADAPTER=mongo` (default)
+- **Repository Pattern** — `backend/shared/repositories/` — interfaces + dual adapters (Knex + Mongoose); factory selects adapter via `DB_ADAPTER` env var
+- **Knex.js** — SQL query builder for PostgreSQL adapter
+- **Redis 7 Streams** — `XADD` / `XREADGROUP` event bus; Comms Agent consumer group processes clinical events
+- **JWT (jsonwebtoken)** — Stateless auth; role derived from username (`admin`→admin, `doc*`→physician, else→nurse)
+- **Swagger/OpenAPI** — API documentation at `/api-docs` on every service
 - **Jest** — Testing framework with coverage reporting
 
 ### Infrastructure & DevOps
@@ -162,7 +310,7 @@ The system uses Angular Module Federation to isolate clinical modules within a s
 
 <div align="center">
 
-![PatientRecords System Architecture](docs/diagrams/system-architecture.svg)
+![PatientRecords System Architecture](docs/diagrams/system-architecture-v2.svg)
 
 </div>
 
@@ -217,8 +365,7 @@ Two-tier approach for uninterrupted user experience:
 ```json
 {
   "sub": "user_id",
-  "email": "user@example.com",
-  "roles": ["doctor", "admin"],
+  "role": "physician",
   "iat": 1234567890,
   "exp": 1234571490
 }
@@ -254,34 +401,58 @@ Two-tier approach for uninterrupted user experience:
    docker compose ps
    ```
 
-   Expected output:
+   Expected output (~31 containers, including AI agents, Comms Agent, Redis):
    ```
-   NAME                      STATUS          PORTS
-   patientrecord-shell           Up      0.0.0.0:4200->4200/tcp
-   patientrecord-demographics    Up      0.0.0.0:4201->4201/tcp
-   patientrecord-vitals          Up      0.0.0.0:4202->4202/tcp
-   patientrecord-labs            Up      0.0.0.0:4203->4203/tcp
-   patientrecord-medications     Up      0.0.0.0:4204->4204/tcp
-   patientrecord-visits          Up      0.0.0.0:4205->4205/tcp
-   patientrecord-care-team       Up      0.0.0.0:4206->4206/tcp
-   patientrecord-procedures      Up      0.0.0.0:4207->4207/tcp (React Module)
-   patientrecord-backend         Up      0.0.0.0:5001->5001/tcp
-   patientrecord-mongo           Up      0.0.0.0:27017->27017/tcp
+   NAME                                STATUS    PORTS
+   # Frontend micro-frontends
+   patientrecord-shell                 Up        0.0.0.0:4200->4200/tcp
+   patientrecord-demographics          Up        0.0.0.0:4201->4200/tcp
+   patientrecord-vitals                Up        0.0.0.0:4202->4200/tcp
+   patientrecord-labs                  Up        0.0.0.0:4203->4200/tcp
+   patientrecord-medications           Up        0.0.0.0:4204->4200/tcp
+   patientrecord-visits                Up        0.0.0.0:4205->4200/tcp
+   patientrecord-care-team             Up        0.0.0.0:4206->4200/tcp
+   patientrecord-procedures            Up        0.0.0.0:4207->4200/tcp  (React)
+   # Backend microservices
+   patientrecord-api-gateway           Up        0.0.0.0:5000->5000/tcp
+   patientrecord-auth-service          Up        0.0.0.0:5001->5001/tcp
+   patientrecord-patient-service       Up        0.0.0.0:5002->5002/tcp
+   patientrecord-vitals-service        Up        0.0.0.0:5003->5003/tcp
+   patientrecord-labs-service          Up        0.0.0.0:5004->5004/tcp
+   patientrecord-medications-service   Up        0.0.0.0:5005->5005/tcp
+   patientrecord-visits-service        Up        0.0.0.0:5006->5006/tcp
+   patientrecord-care-team-service     Up        0.0.0.0:5007->5007/tcp
+   patientrecord-clinical-notes-service  Up      0.0.0.0:5012->5012/tcp
+   patientrecord-registry-service        Up      0.0.0.0:5100->5100/tcp
+   # AI agents
+   patientrecord-ai-orchestrator         Up      0.0.0.0:5008->5008/tcp
+   patientrecord-medication-agent        Up      (internal)
+   patientrecord-labs-agent              Up      (internal)
+   patientrecord-comms-agent             Up      (internal)
+   patientrecord-llm-agent               Up      (internal)
+   # Infrastructure
+   patientrecord-postgres                Up      0.0.0.0:5432->5432/tcp
+   patientrecord-mongo                   Up      0.0.0.0:27017->27017/tcp
+   patientrecord-redis                   Up      0.0.0.0:6379->6379/tcp
    ```
 
 4. **Access the application**
 
    - **Web UI**: http://localhost:4200
+   - **Admin Panel**: http://localhost:4200/admin *(login as `admin` / `password123`)*
    - **Direct Patient View**: http://localhost:4200/dashboard/vitals/20001
    - **Procedures Module** (React): http://localhost:4200/dashboard/procedures/20001
-   - **API Documentation**: http://localhost:5001/api-docs
-   - **Backend Health**: http://localhost:5001/health
+   - **API Gateway**: http://localhost:5000
+   - **API Documentation**: http://localhost:5000/api-docs
+   - **System Health**: http://localhost:5000/health/deep
 
 5. **Default credentials**
-   ```
-   Email: test@example.com
-   Password: password123
-   ```
+
+   | Username | Password | Role |
+   |---|---|---|
+   | `admin` | `password123` | Admin — access to Admin Panel |
+   | `doc1` | `password123` | Physician — clinical modules |
+   | `nurse1` | `password123` | Nurse — clinical modules |
 
 6. **Test patients** (with varied clinical data)
    - Patient 20001 (Sarah Mitchell): Healthy, minimal medications
@@ -364,12 +535,16 @@ PatientRecords
 │           └── index.ts
 │
 ├── backend/
-│   ├── server.js              # Express application
-│   ├── routes/
-│   │   ├── auth.js            # /auth/login, /auth/refresh, /auth/logout
-│   │   ├── patients.js        # CRUD operations
-│   │   └── vitals.js          # Vital signs endpoints
-│   ├── middlewares/           # Authentication, error handling
+│   ├── services/
+│   │   ├── api-gateway/       # Port 5000 — routing, JWT validation
+│   │   ├── auth-service/      # Port 5001 — login, refresh, logout
+│   │   ├── patient-service/   # Port 5002 — patient CRUD
+│   │   ├── vitals-service/    # Port 5003 — vital signs
+│   │   ├── labs-service/      # Port 5004 — lab results
+│   │   ├── medications-service/ # Port 5005 — medications
+│   │   ├── visits-service/    # Port 5006 — clinical visits
+│   │   ├── care-team-service/ # Port 5007 — care team
+│   │   └── registry-service/  # Port 5100 — plugin registry + admin API
 │   ├── init-db.js             # MongoDB initialization
 │   └── Dockerfile
 │
@@ -438,9 +613,45 @@ PatientRecords
 
 ### Platform Features
 
+**Admin Dashboard** ⚙️
+- Accessible at `/admin` — visible only to users with `admin` role
+- **Service health grid** — real-time status of all backend microservices via `/health/deep`
+- **Module management table** — enable or disable any clinical module at runtime without redeployment
+- **Inline role editor** — per-module role permissions (admin / physician / nurse) with save/cancel
+- Changes persist to PostgreSQL or MongoDB via Registry Service admin API (honours `DB_ADAPTER`)
+
+**AI Multi-Agent Clinical Decision Support** 🤖
+- **AI Orchestrator** — builds full patient context, fans out to 4 specialized agents in parallel, aggregates findings, optionally generates LLM narrative summary, persists recommendation as `pending`
+- **Medication Agent** — checks 20+ high-risk drug-drug interaction pairs, allergy contraindications, renal dose adjustment flags (creatinine-based), duplicate pharmacological class detection
+- **Labs Agent** — detects missing baseline labs per patient condition, stale results beyond threshold, progressive deterioration trends across last 3 values, vital-triggered lab order gaps
+- **Comms Agent** — evaluates visit cadence, polypharmacy thresholds, and frequent ER pattern; also runs persistent Redis Streams consumer for real-time event escalation
+- **Fail-soft architecture** — one agent going offline never breaks the recommendation pipeline; findings from available agents still reach the physician
+- **Human-in-the-loop** — every recommendation is `pending` until a physician approves or dismisses it; status transitions are one-way and immutable
+- **Physician UI** — Care Intelligence module with severity-badged findings, approve/dismiss per recommendation, guarded by role (`physician` / `admin` only can act)
+
+**Real-Time Escalation & Notifications** 🔔
+- Domain services publish clinical events to a **Redis Stream** (`patientrecord-events`) on every write (labs, vitals, medications, visits, care-team)
+- Comms Agent consumer group evaluates **10 escalation rules**: troponin elevation, critical potassium, severe hypoglycemia, elevated INR, acute kidney injury, hypertensive crisis, bradycardia, fever, and more
+- Matched rules create in-app notifications with **24-hour deduplication** (same patient + rule within 24h produces one notification, not many)
+- Every stream event written to an **append-only audit log** — idempotent on consumer retry via unique `streamMsgId`
+- **Notification bell** in the shell navbar: real-time WebSocket push, unread badge, expandable drawer, per-item acknowledge button; 10s reconnect back-off on disconnect
+
+**Dual-Adapter Data Layer** 🗄️
+- **Repository Pattern** decouples all services from the storage engine; services call `getRepository('vitals')`, not Mongoose directly
+- Interfaces → Factory → KnexAdapter (PostgreSQL) or MongoAdapter (Mongoose) — selected by `DB_ADAPTER` env var
+- Covers all 7 domain services, registry, AI recommendation store, notification store, and audit log
+- `DB_ADAPTER=knex` → PostgreSQL 16; `DB_ADAPTER=mongo` → MongoDB 7; one variable, zero code changes
+
+**Microservices Backend** 🏗️
+- **API Gateway** (port 5000) — single entry point; routes all `/api/*` traffic to the correct service
+- **Auth Service** — stateless JWT; role derived from username prefix
+- **5 Clinical Domain Services** — Vitals, Labs, Medications, Visits, Care Team — each independently deployable
+- **Registry Service** — stores module metadata; admin endpoints protected by `role=admin` JWT check
+- Structured JSON logging and deep health checks across all services
+
 **Multi-Framework Architecture** ⭐
 - **6 Angular micro-frontends** — Demographics, Vitals, Medications, Labs, Visits, Care Team
-- **1 React micro-frontend** — Procedures module
+- **1 React micro-frontend** — Procedures module (loaded via `loadRemoteModule(type:'script')`)
 - **Framework-agnostic loading** — Dynamic module discovery via registry
 - **Shared dependencies** — React, React-DOM shared between shell and React module
 - **Cross-framework state** — Patient context synchronized across all modules regardless of framework
@@ -626,8 +837,9 @@ nc -z localhost 27017 || exit 1
 
 ### Base URL
 ```
-http://localhost:5001/api
+http://localhost:5000/api
 ```
+> All requests go through the **API Gateway** on port 5000. Direct service ports (5001–5007, 5100) are also accessible for development/debugging.
 
 ### Authentication Endpoints
 
@@ -645,11 +857,7 @@ Response:
 {
   "accessToken": "eyJhbGciOiJIUzI1NiIs...",
   "expiresIn": 3600,
-  "user": {
-    "id": "user_id",
-    "email": "user@example.com",
-    "roles": ["doctor"]
-  }
+  "role": "physician"
 }
 ```
 
@@ -701,11 +909,99 @@ Content-Type: application/json
 }
 ```
 
+### Admin / Registry Endpoints
+
+> Requires `role=admin` JWT token.
+
+**List All Modules (including disabled)**
+```http
+GET /api/admin/registry
+Authorization: Bearer <admin_token>
+```
+
+**Toggle Module Enable/Disable**
+```http
+PATCH /api/admin/registry/modules/:id/toggle
+Authorization: Bearer <admin_token>
+
+Response: { "id": "vitals", "enabled": false }
+```
+
+**Update Module Roles**
+```http
+PUT /api/admin/registry/modules/:id
+Authorization: Bearer <admin_token>
+Content-Type: application/json
+
+{ "roles": ["admin", "physician"] }
+```
+
+**Service Health (deep)**
+```http
+GET /health/deep
+Authorization: Bearer <token>
+```
+
+### AI Multi-Agent Endpoints
+
+**Generate Recommendation** (triggers full agent pipeline)
+```http
+POST /api/ai/recommend/:patientId
+Authorization: Bearer <token>
+
+Response: {
+  "_id": "uuid",
+  "patientId": "20003",
+  "status": "pending",
+  "findings": [
+    { "type": "drug-interaction", "severity": "high", "detail": "..." },
+    { "type": "critical-value",  "severity": "critical", "detail": "..." }
+  ],
+  "llmSummary": "Narrative generated by LLM agent (or null)",
+  "createdAt": "..."
+}
+```
+
+**List Recommendations for Patient**
+```http
+GET /api/ai/recommendations/:patientId
+Authorization: Bearer <token>
+```
+
+**Approve / Dismiss Recommendation** (physician + admin only)
+```http
+POST /api/ai/recommendations/:id/approve
+POST /api/ai/recommendations/:id/dismiss
+Authorization: Bearer <physician_token>
+```
+
+### Notification Endpoints
+
+**Unread Notifications (pending only)**
+```http
+GET /api/notifications/:patientId/unread
+Authorization: Bearer <token>
+
+Response: { "notifications": [...], "count": 3 }
+```
+
+**All Notifications**
+```http
+GET /api/notifications/:patientId
+Authorization: Bearer <token>
+```
+
+**Acknowledge Notification**
+```http
+POST /api/notifications/:id/acknowledge
+Authorization: Bearer <token>
+```
+
 ### OpenAPI/Swagger
 
 Full API documentation available at:
 ```
-http://localhost:5001/api-docs
+http://localhost:5000/api-docs
 ```
 
 [⬆️ Back to Top](#table-of-contents)

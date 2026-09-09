@@ -8,9 +8,10 @@ services:
     container_name: patientrecord-shell
     ports:
       - "4200:4200"
+    restart: unless-stopped
     depends_on:
-      patientrecord-backend:
-        condition: service_started
+      patientrecord-api-gateway:
+        condition: service_healthy
     networks:
       - patientrecords
 
@@ -23,9 +24,10 @@ services:
     container_name: patientrecord-demographics
     ports:
       - "4201:4200"
+    restart: unless-stopped
     depends_on:
-      patientrecord-backend:
-        condition: service_started
+      patientrecord-api-gateway:
+        condition: service_healthy
     networks:
       - patientrecords
 
@@ -38,9 +40,10 @@ services:
     container_name: patientrecord-vitals
     ports:
       - "4202:4200"
+    restart: unless-stopped
     depends_on:
-      patientrecord-backend:
-        condition: service_started
+      patientrecord-api-gateway:
+        condition: service_healthy
     networks:
       - patientrecords
 
@@ -53,9 +56,10 @@ services:
     container_name: patientrecord-labs
     ports:
       - "4203:4200"
+    restart: unless-stopped
     depends_on:
-      patientrecord-backend:
-        condition: service_started
+      patientrecord-api-gateway:
+        condition: service_healthy
     networks:
       - patientrecords
 
@@ -68,9 +72,10 @@ services:
     container_name: patientrecord-medications
     ports:
       - "4204:4200"
+    restart: unless-stopped
     depends_on:
-      patientrecord-backend:
-        condition: service_started
+      patientrecord-api-gateway:
+        condition: service_healthy
     networks:
       - patientrecords
 
@@ -83,9 +88,10 @@ services:
     container_name: patientrecord-visits
     ports:
       - "4205:4200"
+    restart: unless-stopped
     depends_on:
-      patientrecord-backend:
-        condition: service_started
+      patientrecord-api-gateway:
+        condition: service_healthy
     networks:
       - patientrecords
 
@@ -98,9 +104,10 @@ services:
     container_name: patientrecord-care-team
     ports:
       - "4206:4200"
+    restart: unless-stopped
     depends_on:
-      patientrecord-backend:
-        condition: service_started
+      patientrecord-api-gateway:
+        condition: service_healthy
     networks:
       - patientrecords
 
@@ -112,37 +119,605 @@ services:
     container_name: patientrecord-procedures
     ports:
       - "4207:4200"
+    restart: unless-stopped
     depends_on:
-      patientrecord-backend:
-        condition: service_started
+      patientrecord-api-gateway:
+        condition: service_healthy
     networks:
       - patientrecords
 
-  patientrecord-backend:
+  # AI Insights Micro-Frontend (Care Intelligence - port 4208)
+  patientrecord-ai-insights:
     build:
-      context: .
-      dockerfile: backend/Dockerfile
-    image: patientrecord-backend
-    container_name: patientrecord-backend
+      context: ./frontend
+      dockerfile: modules/ai-insights/Dockerfile
+    image: patientrecord-ai-insights
+    container_name: patientrecord-ai-insights
+    ports:
+      - "4208:4200"
+    restart: unless-stopped
+    depends_on:
+      patientrecord-api-gateway:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-clinical-notes:
+    build:
+      context: ./frontend
+      dockerfile: modules/clinical-notes/Dockerfile
+    image: patientrecord-clinical-notes
+    container_name: patientrecord-clinical-notes
+    ports:
+      - "4209:4200"
+    restart: unless-stopped
+    depends_on:
+      patientrecord-api-gateway:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-api-gateway:
+    build:
+      context: ./backend/services/api-gateway
+      dockerfile: Dockerfile
+    image: patientrecord-api-gateway
+    container_name: patientrecord-api-gateway
     environment:
-      - NODE_ENV=development
+      - PORT=5000
+      - AUTH_SERVICE_URL=http://patientrecord-auth-service:5001
+      - PATIENT_SERVICE_URL=http://patientrecord-patient-service:5002
+      - REGISTRY_SERVICE_URL=http://patientrecord-registry-service:5100
+      - VITALS_SERVICE_URL=http://patientrecord-vitals-service:5003
+      - LABS_SERVICE_URL=http://patientrecord-labs-service:5004
+      - MEDICATIONS_SERVICE_URL=http://patientrecord-medications-service:5005
+      - VISITS_SERVICE_URL=http://patientrecord-visits-service:5006
+      - CARE_TEAM_SERVICE_URL=http://patientrecord-care-team-service:5007
+      - AI_ORCHESTRATOR_URL=http://patientrecord-ai-orchestrator:5008
+      - COMMS_AGENT_URL=http://patientrecord-comms-agent:5011
+      - CLINICAL_NOTES_URL=http://patientrecord-clinical-notes-service:5012
+      - LLM_AGENT_URL=http://patientrecord-llm-agent:5013
+      - MEDICATION_AGENT_URL=http://patientrecord-medication-agent:5009
+      - LABS_AGENT_URL=http://patientrecord-labs-agent:5010
+      - REDIS_HOST=patientrecord-redis
+      - REDIS_PORT=6379
+    ports:
+      - "5000:5000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      patientrecord-auth-service:
+        condition: service_healthy
+      patientrecord-patient-service:
+        condition: service_healthy
+      patientrecord-registry-service:
+        condition: service_healthy
+      patientrecord-vitals-service:
+        condition: service_healthy
+      patientrecord-labs-service:
+        condition: service_healthy
+      patientrecord-medications-service:
+        condition: service_healthy
+      patientrecord-visits-service:
+        condition: service_healthy
+      patientrecord-care-team-service:
+        condition: service_healthy
+      patientrecord-ai-orchestrator:
+        condition: service_healthy
+      patientrecord-comms-agent:
+        condition: service_healthy
+      patientrecord-clinical-notes-service:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-auth-service:
+    build:
+      context: ./backend/services/auth-service
+      dockerfile: Dockerfile
+    image: patientrecord-auth-service
+    container_name: patientrecord-auth-service
+    environment:
       - PORT=5001
-      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
-      - TOKEN_EXPIRATION_MINUTES=60
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - TOKEN_EXPIRATION_MINUTES=${TOKEN_EXPIRATION_MINUTES:-60}
     ports:
       - "5001:5001"
-    volumes:
-      - ../POC-ccnc/data:/data:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5001/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - patientrecords
+
+  patientrecord-patient-service:
+    build:
+      context: ./backend
+      dockerfile: services/patient-service/Dockerfile
+    image: patientrecord-patient-service
+    container_name: patientrecord-patient-service
+    environment:
+      - PORT=5002
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://admin:admin@patientrecord-postgres:5432/patientrecords}
+    ports:
+      - "5002:5002"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5002/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     depends_on:
       patientrecord-mongodb:
         condition: service_healthy
+      patientrecord-postgres:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-vitals-service:
+    build:
+      context: ./backend
+      dockerfile: services/vitals-service/Dockerfile
+    image: patientrecord-vitals-service
+    container_name: patientrecord-vitals-service
+    environment:
+      - PORT=5003
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - REDIS_HOST=patientrecord-redis
+      - REDIS_PORT=6379
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://admin:admin@patientrecord-postgres:5432/patientrecords}
+    ports:
+      - "5003:5003"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5003/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      patientrecord-mongodb:
+        condition: service_healthy
+      patientrecord-redis:
+        condition: service_healthy
+      patientrecord-postgres:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-labs-service:
+    build:
+      context: ./backend
+      dockerfile: services/labs-service/Dockerfile
+    image: patientrecord-labs-service
+    container_name: patientrecord-labs-service
+    environment:
+      - PORT=5004
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - REDIS_HOST=patientrecord-redis
+      - REDIS_PORT=6379
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://admin:admin@patientrecord-postgres:5432/patientrecords}
+    ports:
+      - "5004:5004"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5004/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      patientrecord-mongodb:
+        condition: service_healthy
+      patientrecord-redis:
+        condition: service_healthy
+      patientrecord-postgres:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-medications-service:
+    build:
+      context: ./backend
+      dockerfile: services/medications-service/Dockerfile
+    image: patientrecord-medications-service
+    container_name: patientrecord-medications-service
+    environment:
+      - PORT=5005
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - REDIS_HOST=patientrecord-redis
+      - REDIS_PORT=6379
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://admin:admin@patientrecord-postgres:5432/patientrecords}
+    ports:
+      - "5005:5005"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5005/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      patientrecord-mongodb:
+        condition: service_healthy
+      patientrecord-redis:
+        condition: service_healthy
+      patientrecord-postgres:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-visits-service:
+    build:
+      context: ./backend
+      dockerfile: services/visits-service/Dockerfile
+    image: patientrecord-visits-service
+    container_name: patientrecord-visits-service
+    environment:
+      - PORT=5006
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - REDIS_HOST=patientrecord-redis
+      - REDIS_PORT=6379
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://admin:admin@patientrecord-postgres:5432/patientrecords}
+    ports:
+      - "5006:5006"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5006/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      patientrecord-mongodb:
+        condition: service_healthy
+      patientrecord-redis:
+        condition: service_healthy
+      patientrecord-postgres:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-care-team-service:
+    build:
+      context: ./backend
+      dockerfile: services/care-team-service/Dockerfile
+    image: patientrecord-care-team-service
+    container_name: patientrecord-care-team-service
+    environment:
+      - PORT=5007
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - REDIS_HOST=patientrecord-redis
+      - REDIS_PORT=6379
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://admin:admin@patientrecord-postgres:5432/patientrecords}
+    ports:
+      - "5007:5007"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5007/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      patientrecord-mongodb:
+        condition: service_healthy
+      patientrecord-redis:
+        condition: service_healthy
+      patientrecord-postgres:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-clinical-notes-service:
+    build:
+      context: ./backend
+      dockerfile: services/clinical-notes-service/Dockerfile
+    image: patientrecord-clinical-notes-service
+    container_name: patientrecord-clinical-notes-service
+    environment:
+      - PORT=5012
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://admin:admin@patientrecord-postgres:5432/patientrecords}
+    ports:
+      - "5012:5012"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5012/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      patientrecord-mongodb:
+        condition: service_healthy
+      patientrecord-postgres:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-ollama:
+    image: ollama/ollama
+    container_name: patientrecord-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - patientrecords
+
+  patientrecord-llm-agent:
+    build:
+      context: ./backend/services/llm-agent
+      dockerfile: Dockerfile
+    image: patientrecord-llm-agent
+    container_name: patientrecord-llm-agent
+    environment:
+      - PORT=5013
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - OLLAMA_URL=http://patientrecord-ollama:11434
+      - OLLAMA_MODEL=llama3.2:1b
+      - CLINICAL_NOTES_URL=http://patientrecord-clinical-notes-service:5012
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5013/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      patientrecord-ollama:
+        condition: service_started
+      patientrecord-clinical-notes-service:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-ai-orchestrator:
+    build:
+      context: ./backend/services/ai-orchestrator
+      dockerfile: Dockerfile
+    image: patientrecord-ai-orchestrator
+    container_name: patientrecord-ai-orchestrator
+    environment:
+      - PORT=5008
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=postgresql://admin:admin@patientrecord-postgres:5432/patientrecords
+      - PATIENT_SERVICE_URL=http://patientrecord-patient-service:5002
+      - VITALS_SERVICE_URL=http://patientrecord-vitals-service:5003
+      - LABS_SERVICE_URL=http://patientrecord-labs-service:5004
+      - MEDICATIONS_SERVICE_URL=http://patientrecord-medications-service:5005
+      - VISITS_SERVICE_URL=http://patientrecord-visits-service:5006
+      - MEDICATION_AGENT_URL=http://patientrecord-medication-agent:5009
+      - LABS_AGENT_URL=http://patientrecord-labs-agent:5010
+      - COMMS_AGENT_URL=http://patientrecord-comms-agent:5011
+      - LLM_AGENT_URL=http://patientrecord-llm-agent:5013
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5008/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      patientrecord-postgres:
+        condition: service_healthy
+      patientrecord-patient-service:
+        condition: service_healthy
+      patientrecord-vitals-service:
+        condition: service_healthy
+      patientrecord-labs-service:
+        condition: service_healthy
+      patientrecord-medications-service:
+        condition: service_healthy
+      patientrecord-visits-service:
+        condition: service_healthy
+      patientrecord-medication-agent:
+        condition: service_healthy
+      patientrecord-labs-agent:
+        condition: service_healthy
+      patientrecord-comms-agent:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-medication-agent:
+    build:
+      context: ./backend/services/medication-agent
+      dockerfile: Dockerfile
+    image: patientrecord-medication-agent
+    container_name: patientrecord-medication-agent
+    environment:
+      - PORT=5009
+      - OLLAMA_URL=http://patientrecord-ollama:11434
+      - OLLAMA_MODEL=llama3.2:1b
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5009/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - patientrecords
+
+  patientrecord-labs-agent:
+    build:
+      context: ./backend/services/labs-agent
+      dockerfile: Dockerfile
+    image: patientrecord-labs-agent
+    container_name: patientrecord-labs-agent
+    environment:
+      - PORT=5010
+      - OLLAMA_URL=http://patientrecord-ollama:11434
+      - OLLAMA_MODEL=llama3.2:1b
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5010/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - patientrecords
+
+  patientrecord-comms-agent:
+    build:
+      context: ./backend/services/comms-agent
+      dockerfile: Dockerfile
+    image: patientrecord-comms-agent
+    container_name: patientrecord-comms-agent
+    environment:
+      - PORT=5011
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=postgresql://admin:admin@patientrecord-postgres:5432/patientrecords
+      - REDIS_HOST=patientrecord-redis
+      - REDIS_PORT=6379
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5011/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      patientrecord-postgres:
+        condition: service_healthy
+      patientrecord-redis:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-registry-service:
+    build:
+      context: ./backend
+      dockerfile: services/registry-service/Dockerfile
+    image: patientrecord-registry-service
+    container_name: patientrecord-registry-service
+    environment:
+      - PORT=5100
+      - JWT_SECRET=${JWT_SECRET:-dev-secret}
+      - MONGODB_URI=mongodb://admin:admin@patientrecord-mongodb:27017/patientrecords?authSource=admin
+      - DB_ADAPTER=${DB_ADAPTER:-mongo}
+      - DATABASE_URL=postgresql://admin:admin@patientrecord-postgres:5432/patientrecords
+    ports:
+      - "5100:5100"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5100/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      patientrecord-mongodb:
+        condition: service_healthy
+      patientrecord-postgres:
+        condition: service_healthy
+    networks:
+      - patientrecords
+
+  patientrecord-redis:
+    build:
+      dockerfile_inline: |
+        FROM redis:7-alpine
+    image: patientrecord-redis
+    container_name: patientrecord-redis
+    command: redis-server --appendonly yes --appendfsync everysec
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - patientrecords
+
+  # RedisInsight — browser UI for Redis (dev only) → http://localhost:5540
+  patientrecord-redisinsight:
+    build:
+      dockerfile_inline: |
+        FROM redis/redisinsight:latest
+    image: patientrecord-redisinsight
+    container_name: patientrecord-redisinsight
+    ports:
+      - "5540:5540"
+    depends_on:
+      patientrecord-redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - patientrecords
+
+  patientrecord-postgres:
+    image: postgres:16-alpine
+    container_name: patientrecord-postgres
+    environment:
+      - POSTGRES_DB=patientrecords
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=admin
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d patientrecords"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
     networks:
       - patientrecords
 
   patientrecord-mongodb:
     build:
-      context: ./mongo
-      dockerfile: Dockerfile
+      dockerfile_inline: |
+        FROM mongo:7
     image: patientrecord-mongodb
     container_name: patientrecord-mongo
     environment:
@@ -162,6 +737,12 @@ services:
 
 volumes:
   mongo_data:
+    driver: local
+  redis-data:
+    driver: local
+  ollama_data:
+    driver: local
+  postgres_data:
     driver: local
 
 networks:

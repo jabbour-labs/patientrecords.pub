@@ -1,4 +1,29 @@
-# PatientRecords Phase 4 - Visual System Diagram
+# PatientRecords - Visual System Diagrams
+
+> **Last Updated:** March 30, 2026
+
+## Current System State
+
+| Layer | Components | Notes |
+|---|---|---|
+| Frontend Shell | Port 4200 (Angular 17) | Auth, routing, patient search, admin dashboard |
+| Micro-Frontends | 4201–4207 (6 Angular + 1 React) | Demographics, Vitals, Labs, Medications, Visits, Care Team, Procedures |
+| API Gateway | Port 5000 | Single entry point; JWT validation; routes to all services; Swagger at `/api-docs` |
+| Auth Service | Port 5001 | Login, token refresh, logout; role derived from username |
+| Patient Service | Port 5002 | Patient CRUD, search |
+| Clinical Services | Ports 5003–5007 | Vitals, Labs, Medications, Visits, Care Team |
+| Clinical Notes Service | Port 5012 | Free-text clinical notes (CRUD, separate `clinical_notes` collection) |
+| Registry Service | Port 5100 | Plugin metadata + admin API (enable/disable modules, role management) |
+| AI Orchestrator | Port 5008 | Multi-agent recommendation engine; delegates to specialized agents |
+| AI Agents | Ports 5009–5011, 5013 | Medication Agent (5009), Labs Agent (5010), Comms Agent (5011), LLM Agent (5013) |
+| PostgreSQL | Port 5432 | Primary data store — active when `DB_ADAPTER=knex` |
+| MongoDB | Port 27017 | Optional data store — active when `DB_ADAPTER=mongo` (default) |
+| Redis | Port 6379 | Redis Streams event bus (`patientrecord-events`) + Comms Agent consumer group |
+| Repository Pattern | `backend/shared/repositories/` | Adapter-based DAL; `DB_ADAPTER=knex` (PostgreSQL) or `DB_ADAPTER=mongo` (Mongoose); covers all 7 domain services + registry + AI stores |
+
+---
+
+# PatientRecords - Visual System Diagram
 
 ## Overall System Architecture
 
@@ -21,10 +46,13 @@
 ┃  │  │        Modules Dashboard (Role-Based Access)            │  │  ┃
 ┃  │  ├──────────────────────────────────────────────────────────┤  │  ┃
 ┃  │  │ [👤 Demographics] [💓 Vitals] [🧬 Labs]                 │  │  ┃
-┃  │  │ [💊 Medications] [📅 Visits]                             │  │  ┃
+┃  │  │ [💊 Medications] [📅 Visits] [👥 Care Team]              │  │  ┃
+┃  │  │ [🔬 Procedures]                                           │  │  ┃
 ┃  │  │                                                           │  │  ┃
-┃  │  │ Visible modules depend on user's role                   │  │  ┃
-┃  │  │ Admin: 5/5  │  Clinician: 4/5  │  Patient: 3/5         │  │  ┃
+┃  │  │ Visible modules depend on user's role + registry config  │  │  ┃
+┃  │  │ Admin: 7/7  │  Physician: 7/7  │  Nurse: 2/7            │  │  ┃
+┃  │  │                                                           │  │  ┃
+┃  │  │ ⚙️ Admin Panel button (admin-only) → /admin              │  │  ┃
 ┃  │  └──────────────────────────────────────────────────────────┘  │  ┃
 ┃  │                          ↓ Click Module ↓                       │  ┃
 ┃  │  ┌──────────────────────────────────────────────────────────┐  │  ┃
@@ -70,39 +98,249 @@
                             HTTP API Requests
                                     ↓
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃                          BACKEND SERVER                                 ┃
-┃                       http://localhost:3001                             ┃
+┃                     MICROSERVICES BACKEND                               ┃
+┃                   API Gateway: http://localhost:5000                    ┃
 ┃                                                                          ┃
-┃  Express.js API Server                                                 ┃
-┃  ├─ GET /api/patients                                                 ┃
-┃  ├─ GET /api/patients/:id                                             ┃
-┃  ├─ GET /api/patients/:id/vitals                                      ┃
-┃  ├─ GET /api/patients/:id/labs                                        ┃
-┃  ├─ GET /api/patients/:id/medications                                 ┃
-┃  └─ GET /api/patients/:id/visits                                      ┃
+┃  API Gateway (5000) ─ routes /api/* traffic                           ┃
+┃  ├─ Auth Service         (5001) ─ /auth/login, /auth/refresh           ┃
+┃  ├─ Patient Service      (5002) ─ /api/patients                        ┃
+┃  ├─ Vitals Service       (5003) ─ /api/patients/:id/vitals             ┃
+┃  ├─ Labs Service         (5004) ─ /api/patients/:id/labs               ┃
+┃  ├─ Medications Svc      (5005) ─ /api/patients/:id/medications        ┃
+┃  ├─ Visits Service       (5006) ─ /api/patients/:id/visits             ┃
+┃  ├─ Care Team Service    (5007) ─ /api/patients/:id/care-team          ┃
+┃  ├─ Clinical Notes Svc   (5012) ─ /api/clinical-notes                  ┃
+┃  ├─ Registry Service     (5100) ─ /api/modules, /api/admin/registry    ┃
+┃  └─ AI Orchestrator      (5008) ─ /api/ai/recommend/:patientId         ┃
+┃       ├─ Medication Agent (5009) ─ drug interactions + dosage analysis ┃
+┃       ├─ Labs Agent       (5010) ─ trending + out-of-range flagging    ┃
+┃       ├─ Comms Agent      (5011) ─ Redis Streams consumer + notify     ┃
+┃       └─ LLM Agent        (5013) ─ narrative synthesis + summary       ┃
+┃                                                                          ┃
+┃  All services: structured JSON logging + /health endpoint              ┃
+┃  Gateway: /health/deep aggregates health across all services           ┃
 ┃                                                                          ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
                                     ↓
-                            MongoDB Queries
+                     Repository Pattern (shared/repositories/)
+               DB_ADAPTER=knex → KnexXxxRepository (PostgreSQL 16)
+               DB_ADAPTER=mongo → MongoXxxRepository (Mongoose / MongoDB 7)
+                                    ↓
+                     Database Queries (routed by adapter)
                                     ↓
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃                        DATABASE (MongoDB)                               ┃
+┃              DATABASE LAYER  (DB_ADAPTER selects adapter)               ┃
 ┃                                                                          ┃
-┃  patientrecords                                                        ┃
-┃  └─ patients collection                                                ┃
-┃     ├─ _id: ObjectId                                                  ┃
-┃     ├─ patientid: Number                                              ┃
-┃     ├─ firstname: String                                              ┃
-┃     ├─ lastname: String                                               ┃
-┃     ├─ demographics: Array                                            ┃
-┃     ├─ vitals: Array                                                  ┃
-┃     │  └─ Auto-retirement on new vital (soft delete)                 ┃
-┃     ├─ labs: Array                                                    ┃
-┃     ├─ medications: Array                                             ┃
-┃     └─ visits: Array                                                  ┃
-┃        └─ visitType: enum (hospital, clinic, office)                  ┃
+┃  ┌─────────────────────────────────────────────────────────────────┐  ┃
+┃  │  DB_ADAPTER=knex  →  PostgreSQL 16 (:5432)  [PRIMARY]          │  ┃
+┃  ├─────────────────────────────────────────────────────────────────┤  ┃
+┃  │  patientrecords DB                                              │  ┃
+┃  │  ├─ patients          (id, patientid, firstname, lastname, dob) │  ┃
+┃  │  ├─ vitals            (id, patient_id, type, value, unit, ts)   │  ┃
+┃  │  ├─ labs              (id, patient_id, test_name, value, ts)    │  ┃
+┃  │  ├─ medications       (id, patient_id, name, dose, route, ts)   │  ┃
+┃  │  ├─ visits            (id, patient_id, visit_type, date, notes) │  ┃
+┃  │  ├─ care_team_members (id, patient_id, name, role, specialty)   │  ┃
+┃  │  ├─ clinical_notes    (id, patient_id, author, note_type, body) │  ┃
+┃  │  ├─ registry          (id, name, port, enabled, roles)          │  ┃
+┃  │  ├─ ai_recommendations(id, patient_id, agent, text, status, ts) │  ┃
+┃  │  ├─ notifications     (id, patient_id, type, message, read, ts) │  ┃
+┃  │  └─ ai_audit_log      (id, patient_id, request, response, ts)   │  ┃
+┃  └─────────────────────────────────────────────────────────────────┘  ┃
+┃                                                                          ┃
+┃  ┌─────────────────────────────────────────────────────────────────┐  ┃
+┃  │  DB_ADAPTER=mongo  →  MongoDB 7 (:27017)  [OPTIONAL]           │  ┃
+┃  ├─────────────────────────────────────────────────────────────────┤  ┃
+┃  │  patientrecords                                                  │  ┃
+┃  │  ├─ patients collection (embedded vitals, labs, meds, visits)   │  ┃
+┃  │  ├─ clinical_notes collection                                    │  ┃
+┃  │  ├─ ai_recommendations collection                                │  ┃
+┃  │  ├─ notifications collection                                     │  ┃
+┃  │  ├─ ai_audit_log collection                                      │  ┃
+┃  │  └─ registry collection                                          │  ┃
+┃  └─────────────────────────────────────────────────────────────────┘  ┃
 ┃                                                                          ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+                Redis Streams Event Bus (:6379)
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  Stream: patientrecord-events  (append-only log, persisted)             ┃
+┃  Consumer Group: comms-agent-group  (Comms Agent :5011)                 ┃
+┃                                                                          ┃
+┃  Producers (domain services on significant writes):                      ┃
+┃    XADD patientrecord-events * eventType vital.added patientId 123 ...  ┃
+┃    XADD patientrecord-events * eventType lab.added   patientId 123 ...  ┃
+┃                                                                          ┃
+┃  Consumer (Comms Agent — sole consumer via group):                       ┃
+┃    XREADGROUP GROUP comms-agent-group consumer1 BLOCK 5000              ┃
+┃    STREAMS patientrecord-events >                                        ┃
+┃    → evaluate rule engine (critical thresholds)                          ┃
+┃    → create notification record in DB via notificationStore             ┃
+┃    → XACK patientrecord-events comms-agent-group <id>                   ┃
+┃                                                                          ┃
+┃  Typical events: vital.added · lab.added · medication.added             ┃
+┃  Escalation: critical values → notification in DB → bell icon in UI     ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+```
+
+---
+
+## Repository Pattern / Data Access Layer
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│              REPOSITORY PATTERN (backend/shared/repositories/)        │
+├──────────────────────────────────────────────────────────────────────┤
+│                                                                        │
+│  Service Route Handler                                                 │
+│  (vitals-service, labs-service, medications-service, ...)             │
+│                  │                                                     │
+│                  │  const repo = getRepository('vitals')              │
+│                  ▼                                                     │
+│  ┌─────────────────────────────────────────┐                          │
+│  │  repositoryFactory.js                   │                          │
+│  │  DB_ADAPTER env var → select adapter    │                          │
+│  │  default: 'mongo'                       │                          │
+│  └──────────────┬──────────────────────────┘                          │
+│                 │                                                       │
+│                 ▼                                                       │
+│  ┌──────────────────────────────────────────────────┐                 │
+│  │  Interface (e.g., IVitalsRepository)             │                 │
+│  │  getVitals(patientId)                            │                 │
+│  │  addVital(patientId, vital)                      │                 │
+│  └──────────────┬───────────────────────────────────┘                 │
+│                 │                                                       │
+│        ┌────────┴──────────────────┐                                    │
+│        ▼                           ▼                                   │
+│  MongoXxxRepository           KnexXxxRepository                        │
+│  (Mongoose / MongoDB 7)       (Knex / PostgreSQL 16)                   │
+│  DB_ADAPTER=mongo  ✅         DB_ADAPTER=knex  ✅                      │
+│                                                                        │
+│  Both adapters fully implemented for all layers:                       │
+│  patient · vitals · labs · medications · visits · care-team · notes   │
+│  registry · ai_recommendations · notifications · ai_audit_log         │
+│                                                                        │
+│  To switch database: change DB_ADAPTER env var — zero code changes    │
+│  DB_ADAPTER=knex  → all queries routed to PostgreSQL 16 (:5432)       │
+│  DB_ADAPTER=mongo → all queries routed to MongoDB 7    (:27017)       │
+└──────────────────────────────────────────────────────────────────────┘
+
+---
+
+## AI Multi-Agent System Topology
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│               AI ORCHESTRATOR  (port 5008)                            │
+│         POST /api/ai/recommend/:patientId                             │
+├──────────────────────────────────────────────────────────────────────┤
+│                                                                        │
+│  1. Receive recommendation request from API Gateway                   │
+│  2. Fan-out: call all 4 specialist agents in parallel                 │
+│  3. Collect results with Promise.allSettled()                         │
+│  4. Aggregate into unified recommendation payload                     │
+│  5. Persist to ai_recommendations (via approvalStore)                 │
+│  6. Persist audit entry to ai_audit_log                               │
+│  7. Return aggregated recommendations to caller                       │
+│                                                                        │
+│  ┌──────────────────────────────────────────────────────────────┐    │
+│  │  Fan-out → Specialist Agents (parallel HTTP calls)           │    │
+│  ├──────────────────────────────────────────────────────────────┤    │
+│  │                                                               │    │
+│  │  ┌─────────────────────┐   ┌─────────────────────────────┐  │    │
+│  │  │ Medication Agent    │   │ Labs Agent                  │  │    │
+│  │  │ Port 5009           │   │ Port 5010                   │  │    │
+│  │  │─────────────────────│   │─────────────────────────────│  │    │
+│  │  │ • Active med list   │   │ • Flag out-of-range values  │  │    │
+│  │  │ • Drug interactions │   │ • Trending analysis         │  │    │
+│  │  │ • Dosage review     │   │ • Critical value detection  │  │    │
+│  │  │ • Returns: text[]   │   │ • Returns: text[]           │  │    │
+│  │  └─────────────────────┘   └─────────────────────────────┘  │    │
+│  │                                                               │    │
+│  │  ┌─────────────────────┐   ┌─────────────────────────────┐  │    │
+│  │  │ Comms Agent         │   │ LLM Agent                   │  │    │
+│  │  │ Port 5011           │   │ Port 5013                   │  │    │
+│  │  │─────────────────────│   │─────────────────────────────│  │    │
+│  │  │ • Redis Streams     │   │ • Narrative synthesis       │  │    │
+│  │  │   consumer group    │   │ • Plain-English summary     │  │    │
+│  │  │ • Rule-based alerts │   │ • Stub: real LLM-ready      │  │    │
+│  │  │ • Notification store│   │ • Returns: narrative string │  │    │
+│  │  │ • Returns: alerts[] │   │                             │  │    │
+│  │  └─────────────────────┘   └─────────────────────────────┘  │    │
+│  │                                                               │    │
+│  └──────────────────────────────────────────────────────────────┘    │
+│                                                                        │
+│  Human-in-the-Loop Design:                                            │
+│  • All recommendations stored as status='pending' in DB               │
+│  • Clinician reviews in Care Intelligence UI tab                      │
+│  • PATCH /api/ai/recommendations/:id → approve / reject               │
+│  • Approved recs become part of patient record                        │
+│  • All decisions logged in ai_audit_log                               │
+│                                                                        │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Escalation & Notification Pipeline
+
+```
+┌───────────────────────────────────────────────────────────────────────┐
+│  REAL-TIME ESCALATION FLOW                                             │
+└───────────────────────────────────────────────────────────────────────┘
+
+Domain Service (e.g., vitals-service)
+  │  writes vital record via KnexVitalsRepository / MongoVitalsRepository
+  │
+  ▼
+XADD patientrecord-events * eventType vital.added patientId 123
+       value 38.9 unit °C threshold_critical true
+  │
+  │  (Redis Streams — append-only, retained)
+  ▼
+┌──────────────────────────────────────────────────────────────┐
+│  STREAM: patientrecord-events                               │
+│  ┌────────────────────────────────────────────────────────┐  │
+│  │  1743000001-0  vital.added  patientId=123 value=38.9   │  │
+│  │  1743000002-0  lab.added    patientId=456 value=140    │  │
+│  │  1743000003-0  vital.added  patientId=123 value=39.2   │  │
+│  └────────────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────────┘
+  │
+  │  XREADGROUP GROUP comms-agent-group consumer1 BLOCK 5000
+  ▼
+┌──────────────────────────────────────────────────────────────┐
+│  COMMS AGENT (port 5011) — sole consumer in group            │
+│                                                              │
+│  for each event:                                             │
+│    1. Parse event fields                                     │
+│    2. Evaluate rule engine:                                  │
+│       - Temp > 38.5°C  → fever alert                        │
+│       - Temp > 40°C    → critical alert                     │
+│       - HR  < 40 bpm   → critical bradycardia alert         │
+│       - O₂  < 90%      → hypoxia alert                      │
+│       - Lab out of range → lab alert                        │
+│    3. Create notification via notificationStore:            │
+│       INSERT INTO notifications (patient_id, type,          │
+│         message, read, created_at)                          │
+│    4. XACK — acknowledge processed event                    │
+└──────────────────────────────────────────────────────────────┘
+  │
+  └─→ Notification stored in DB (PostgreSQL or MongoDB)
+        │
+        ▼
+  GET /api/ai/notifications → fetched by frontend
+        │
+        ▼
+┌───────────────────────────────────────────────────────────┐
+│  CARE INTELLIGENCE UI (Angular frontend)                  │
+│  ├─ 🔔 Bell icon badge: unread notification count         │
+│  ├─ Notification panel: list of alerts with timestamps    │
+│  ├─ Recommendations tab: pending AI recommendations       │
+│  │   [Approve ✓]  [Reject ✗]  per recommendation          │
+│  └─ PATCH /api/ai/recommendations/:id updates status      │
+└───────────────────────────────────────────────────────────┘
+```
 ```
 
 ---
@@ -116,7 +354,7 @@
 │                                                             │
 │  Shell App (HOST)          Micro-Frontends (REMOTES)       │
 │  ─────────────────         ──────────────────────           │
-│  Port 4200                 Port 4201-4205                   │
+│  Port 4200                 Ports 4201-4207                  │
 │                                                             │
 │  webpack.config.js         webpack.config.js               │
 │  ┌─────────────────┐       ┌──────────────────┐            │
@@ -127,18 +365,17 @@
 │  │ 'shell-app'     │       │ 'demographics'   │ (+ others) │
 │  │                 │       │                  │            │
 │  │ remotes: {      │       │ exposes: {       │            │
-│  │   'demographics'│◄──┐   │   './Module':    │            │
-│  │   'vitals'      │◄──┼─→ │   './module.ts'  │            │
-│  │   'labs'        │◄──┤   │   './Component'  │            │
-│  │   'medications' │◄──┤   │ }                │            │
-│  │   'visits'      │◄──┤   │                  │            │
-│  │ }               │   │   │ shared: {        │            │
-│  │                 │   │   │   '@angular/*',  │            │
-│  │ exposes: {      │   │   │   'rxjs',        │            │
-│  │   './Auth':     │───┼──►│   '@patient...' │            │
-│  │   './Patient':  │   │   │ }                │            │
-│  │   './Context':  │   │   └──────────────────┘            │
-│  │ }               │   │                                    │
+│  │  demographicsApp│◄──┐   │   './Module':    │            │
+│  │  vitalsApp      │◄──┼─→ │   './module.ts'  │            │
+│  │  labsApp        │◄──┤   │   './Component'  │            │
+│  │  medicationsApp │◄──┤   │ }                │            │
+│  │  visitsApp      │◄──┤   │                  │            │
+│  │  careTeamApp    │◄──┤   │ shared: {        │            │
+│  │  (* procedures  │   │   │   '@angular/*',  │            │
+│  │   via dynamic   │   │   │   'rxjs',        │            │
+│  │   loadRemote)   │   │   │   '@patient...' │            │
+│  │ }               │   │   │ }                │            │
+│  │                 │   │   └──────────────────┘            │
 │  │                 │   │   Dynamic Load on Click:           │
 │  │ shared: {       │   │   import(remoteUrl +               │
 │  │   singleton:    │───┼──►'remoteEntry.js').then(load)    │
@@ -194,22 +431,26 @@
              ↓
 ┌─────────────────────────────────────────────────────────┐
 │ MODULE CONFIG - ROLE-BASED ACCESS MATRIX               │
+│ (Roles managed at runtime via Admin Dashboard)         │
 │                                                         │
 │ ADMIN sees: [Demographics] [Vitals] [Labs]            │
-│             [Medications] [Visits]  (5/5)             │
+│             [Medications] [Visits] [Care Team]        │
+│             [Procedures]   (7/7) + Admin Panel        │
 │                                                         │
-│ CLINICIAN sees: [Demographics] [Vitals] [Labs]        │
-│                 [Medications]  (4/5 - no Visits)      │
+│ PHYSICIAN sees: [Demographics] [Vitals] [Labs]        │
+│                 [Medications] [Visits] [Care Team]    │
+│                 [Procedures]  (7/7)                   │
 │                                                         │
-│ PATIENT sees: [Demographics] [Labs] [Visits]          │
-│               (3/5 - no Vitals, Medications)          │
+│ NURSE sees: [Demographics] [Vitals] (2/7 by default) │
+│             (configurable via Admin Dashboard)         │
 │                                                         │
-│ NURSE sees: [Demographics] [Vitals] [Labs]            │
-│             [Medications]  (4/5 - no Visits)          │
+│ Role derived from username at login:                   │
+│   "admin"      → admin role                            │
+│   starts "doc" → physician role                        │
+│   anything else → nurse role                           │
 │                                                         │
-│ PHARMACIST sees: [Medications] (1/5)                  │
-│                                                         │
-│ RECEPTIONIST sees: [Visits] (1/5)                     │
+│ Note: Module visibility is registry-driven and        │
+│ editable at runtime — no code changes required.       │
 └────────────┬────────────────────────────────────────────┘
              │
              ↓
@@ -226,9 +467,10 @@
 │ User Sees Dashboard with Role-Based Tabs             │
 │                                                      │
 │ [👤 Demographics] [💓 Vitals] [🧬 Labs]           │
-│ [💊 Medications] [📅 Visits]                        │
+│ [💊 Medications] [📅 Visits] [👥 Care Team]        │
+│ [🔬 Procedures]                                     │
 │                                                      │
-│ (Only these tabs appear for user's role)            │
+│ (Only modules allowed for user's role appear)       │
 └──────────────────────────────────────────────────────┘
              │
              ↓ (User clicks module)
@@ -290,9 +532,9 @@
 │ ├─ Receive GET /api/patients/:id/vitals                     │
 │ ├─ Verify JWT token valid                                   │
 │ ├─ Extract patientId from URL                               │
-│ ├─ Query MongoDB: db.patients.findOne({patientid: id})      │
-│ ├─ Extract vitals array from document                       │
-│ ├─ Filter out soft-deleted (deletedAt != null)              │
+│ ├─ Call repository: repo.getVitals(patientId)              │
+│ │  (DB_ADAPTER=knex → PostgreSQL, =mongo → MongoDB)        │
+│ ├─ Filter out soft-deleted records                          │
 │ ├─ Sort by dateofobservation DESC                           │
 │ └─ Return JSON response with vitals array                   │
 └────────┬────────────────────────────────────────────────────┘
@@ -619,50 +861,53 @@ Every API Request:
 MODULE VISIBILITY FLOW:
 ───────────────────────
 
-User logs in as: Clinician
+User logs in as: physician
          ↓
-    Extract role: "clinician" (from JWT)
+    Extract role: "physician" (from JWT; username started with "doc")
          ↓
-    ModuleLoaderService.getVisibleModulesForRole("clinician")
+    GET /api/modules → Registry Service returns module list
          ↓
-    Look up in AVAILABLE_MODULES array:
+    Filter: modules where allowedRoles.includes("physician")
     
     {
-      name: "demographics",
-      requiredRoles: ["admin", "clinician", "nurse", "patient"]
-      ✓ clinician IN requiredRoles → VISIBLE
+      name: "demographics", allowedRoles: ["admin", "physician", "nurse"]
+      ✓ physician IN allowedRoles → VISIBLE
     },
     {
-      name: "vitals",
-      requiredRoles: ["admin", "clinician", "nurse"]
-      ✓ clinician IN requiredRoles → VISIBLE
+      name: "vitals", allowedRoles: ["admin", "physician", "nurse"]
+      ✓ physician IN allowedRoles → VISIBLE
     },
     {
-      name: "labs",
-      requiredRoles: ["admin", "clinician", "nurse", "patient"]
-      ✓ clinician IN requiredRoles → VISIBLE
+      name: "labs", allowedRoles: ["admin", "physician"]
+      ✓ physician IN allowedRoles → VISIBLE
     },
     {
-      name: "medications",
-      requiredRoles: ["admin", "clinician", "nurse", "pharmacist"]
-      ✓ clinician IN requiredRoles → VISIBLE
+      name: "medications", allowedRoles: ["admin", "physician"]
+      ✓ physician IN allowedRoles → VISIBLE
     },
     {
-      name: "visits",
-      requiredRoles: ["admin", "patient", "receptionist"]
-      ✗ clinician NOT IN requiredRoles → HIDDEN
+      name: "visits", allowedRoles: ["admin", "physician"]
+      ✓ physician IN allowedRoles → VISIBLE
+    },
+    {
+      name: "care-team", allowedRoles: ["admin", "physician"]
+      ✓ physician IN allowedRoles → VISIBLE
+    },
+    {
+      name: "procedures", allowedRoles: ["admin", "physician"]
+      ✓ physician IN allowedRoles → VISIBLE
     }
          ↓
     Return filtered array:
-    [demographics, vitals, labs, medications]
+    [demographics, vitals, labs, medications, visits, care-team, procedures]
          ↓
     Dashboard renders tabs:
     [👤 Demographics] [💓 Vitals] [🧬 Labs] [💊 Medications]
-    (Visits tab is not rendered)
+    [📅 Visits] [👥 Care Team] [🔬 Procedures]
+    (All 7 modules visible for physician)
 ```
 
 ---
 
 **Complete System Documentation**  
-*Generated: January 22, 2026*  
-*PatientRecords Micro-Frontend System - Phase 4*
+*PatientRecords Micro-Frontend + Microservices System*

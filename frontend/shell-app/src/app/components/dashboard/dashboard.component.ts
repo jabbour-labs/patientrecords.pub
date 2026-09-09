@@ -1,6 +1,7 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router, NavigationEnd } from '@angular/router';
+import { Location } from '@angular/common';
 import { Subject } from 'rxjs';
 import { takeUntil, filter, debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { PatientContextService } from '../../core/services/patient-context.service';
@@ -18,6 +19,8 @@ import { PatientService } from '../../core/services/patient.service';
 })
 export class DashboardComponent implements OnInit, OnDestroy {
   patient: any = null;
+  patientNotFound: boolean = false;
+  patientNotFoundId: string | null = null;
   userRole: string = 'nurse';
   availableModules: ModuleMetadata[] = [];
   selectedModule: string | null = null;
@@ -30,11 +33,44 @@ export class DashboardComponent implements OnInit, OnDestroy {
   private patientApiInProgress: string | null = null; // Track which patient API call is in progress
   private apiCallCount = 0; // Track total API calls for diagnostics
   private cacheHitCount = 0; // Track cache hits
+  private urlBeforeNewPatient: string | null = null;
+  private newPatientRequestedListener = (event: any) => {
+    this.urlBeforeNewPatient = event.detail?.returnUrl || null;
+  };
+  private navigateToPatientListener = (event: any) => {
+    const patientId = event.detail?.patientId;
+    if (patientId) {
+      this.urlBeforeNewPatient = null;
+      this.router.navigate(['/dashboard/demographics', patientId]);
+    } else {
+      // Cancelled — go back to wherever the user was before clicking + New Patient
+      if (this.urlBeforeNewPatient) {
+        this.router.navigateByUrl(this.urlBeforeNewPatient);
+        this.urlBeforeNewPatient = null;
+      } else {
+        this.location.back();
+      }
+    }
+  };
+  private demographicsUpdatedListener = () => {
+    if (!this.currentPatientId) return;
+    const patientId = this.currentPatientId;
+    // Bypass all caching — directly re-fetch and update context
+    this.patientService.getPatientById(Number(patientId)).subscribe({
+      next: (patient) => {
+        this.lastLoadedPatientId = patientId;
+        this.patientContextService.setSelectedPatient(patient);
+        this.sharePatientContext(patient);
+      },
+      error: (err) => console.error('[Dashboard] Failed to reload patient after demographics update:', err)
+    });
+  };
 
   constructor(
     private patientContextService: PatientContextService,
     private authService: AuthService,
     private router: Router,
+    private location: Location,
     private patientService: PatientService,
     private pluginRegistry: PluginRegistryService
   ) {}
@@ -74,6 +110,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
         // Update currentPatientId when patient is selected
         if (patient) {
           this.currentPatientId = (patient.patientid || '').toString();
+          this.patientNotFound = false;
+          this.patientNotFoundId = null;
           console.log('[Dashboard] Patient selected, updated currentPatientId:', this.currentPatientId);
         }
         // Share patient context with micro-frontends
@@ -96,6 +134,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
     // Also sync on initial load
     console.log('[Dashboard] [INIT] Calling initial syncFromCurrentRoute');
     this.syncFromCurrentRoute();
+
+    // Listen for demographics updates and new-patient navigation from MFEs
+    window.addEventListener('patient-demographics-updated', this.demographicsUpdatedListener);
+    window.addEventListener('navigate-to-patient', this.navigateToPatientListener);
+    window.addEventListener('new-patient-requested', this.newPatientRequestedListener);
   }
 
   private syncFromCurrentRoute(): void {
@@ -126,8 +169,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
     }
 
     // Extract patient ID from URL and preserve it
-    const patientIdFromUrl = urlSegments.length >= 3 ? urlSegments[2] : null;
-    if (patientIdFromUrl && patientIdFromUrl !== 'patient') {
+    const rawSegment = urlSegments.length >= 3 ? urlSegments[2] : null;
+    const patientIdFromUrl = rawSegment ? rawSegment.split('?')[0] : null;
+    if (patientIdFromUrl && patientIdFromUrl !== 'patient' && patientIdFromUrl !== 'new') {
       this.currentPatientId = patientIdFromUrl;
       console.log('[Dashboard] Patient ID extracted from URL:', this.currentPatientId);
       this.syncPatientFromUrl(patientIdFromUrl);
@@ -139,6 +183,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroy$.next();
     this.destroy$.complete();
+    window.removeEventListener('patient-demographics-updated', this.demographicsUpdatedListener);
+    window.removeEventListener('navigate-to-patient', this.navigateToPatientListener);
+    window.removeEventListener('new-patient-requested', this.newPatientRequestedListener);
   }
 
   /**
@@ -186,10 +233,14 @@ export class DashboardComponent implements OnInit, OnDestroy {
     const demographics = this.patient?.demographics;
     const dobValue = demographics?.dateOfBirth || this.patient.dateOfBirth;
     if (!dobValue) return 'N/A';
-    
-    const dob = new Date(dobValue);
+
+    // Parse as local time — ISO strings with Z are UTC midnight which rolls back
+    // one day in timezones behind UTC. Stripping Z forces local interpretation.
+    const s = typeof dobValue === 'string' ? dobValue : new Date(dobValue).toISOString();
+    const localStr = s.length === 10 ? s + 'T00:00:00' : s.replace('Z', '');
+    const dob = new Date(localStr);
     if (isNaN(dob.getTime())) return 'N/A';
-    
+
     return dob.toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'long',
@@ -202,18 +253,20 @@ export class DashboardComponent implements OnInit, OnDestroy {
     const demographics = this.patient?.demographics;
     const dobValue = demographics?.dateOfBirth || this.patient.dateOfBirth;
     if (!dobValue) return 'N/A';
-    
-    const dob = new Date(dobValue);
+
+    const s = typeof dobValue === 'string' ? dobValue : new Date(dobValue).toISOString();
+    const localStr = s.length === 10 ? s + 'T00:00:00' : s.replace('Z', '');
+    const dob = new Date(localStr);
     if (isNaN(dob.getTime())) return 'N/A';
-    
+
     const today = new Date();
     let age = today.getFullYear() - dob.getFullYear();
     const monthDiff = today.getMonth() - dob.getMonth();
-    
+
     if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dob.getDate())) {
       age--;
     }
-    
+
     return age > 0 ? age.toString() : 'N/A';
   }
 
@@ -299,12 +352,18 @@ export class DashboardComponent implements OnInit, OnDestroy {
         console.log('[Dashboard] Patient API response received:', patient.patientid);
         this.lastLoadedPatientId = patientId;
         this.patientApiInProgress = null;
+        this.patientNotFound = false;
+        this.patientNotFoundId = null;
         this.patientContextService.setSelectedPatient(patient);
         this.sharePatientContext(patient);
       },
       error: (err) => {
         console.error('[Dashboard] Failed to load patient from URL:', err);
         this.patientApiInProgress = null;
+        this.patientNotFound = true;
+        this.patientNotFoundId = patientId;
+        this.patient = null;
+        this.patientContextService.clearPatient();
       }
     });
   }
